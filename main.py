@@ -29,7 +29,9 @@ class NewTask(BaseModel):
 
 class TaskChanges(BaseModel):
     title: Title | None = None
+    projectId: str | None = None
     done: bool | None = None
+    dueDate: date | None = None
     
 class ProjectData(BaseModel):
     name: Title
@@ -68,10 +70,16 @@ def add_task(body: NewTask):
 
 @app.patch("/tasks/{task_id}")
 def update_task(task_id: str, body: TaskChanges):
+    sent = body.model_fields_set
     return one(query(
-        "UPDATE tasks SET title = COALESCE(%s, title), done = COALESCE(%s, done) "
+        "UPDATE tasks SET title = COALESCE(%s, title), done = COALESCE(%s, done), "
+        "project_id = CASE WHEN %s THEN %s ELSE project_id END, "
+        "due_date = CASE WHEN %s THEN %s::date ELSE due_date END "
         f"WHERE id = %s RETURNING {COLS}",
-        (body.title, body.done, task_id),
+        (body.title, body.done,
+         "projectId" in sent, body.projectId,
+         "dueDate" in sent, body.dueDate,
+         task_id),
     ))
 
 @app.delete("/tasks/{task_id}", status_code=204)
