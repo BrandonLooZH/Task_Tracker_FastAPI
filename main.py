@@ -6,13 +6,16 @@ import psycopg
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from psycopg.rows import dict_row
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 from dotenv import load_dotenv
 
 load_dotenv()
 
-COLS = '''id, title, done, created_date AS "createdAt",
+COLS = '''id, title, status, created_date AS "createdAt",
     due_date AS "dueDate", project_id AS "projectId"'''
+
+PCOLS = '''id, name, description, created_date AS "createdAt",
+    due_date AS "dueDate", task_status AS "statuses"'''
 
 app = FastAPI()
 app.add_middleware(
@@ -37,9 +40,7 @@ class ProjectData(BaseModel):
     name: Title
     description: str | None = None
     dueDate: date | None = None
-
-PCOLS = '''id, name, description, created_date AS "createdAt",
-    due_date AS "dueDate"'''
+    statuses: list[Title] = Field(["To do", "In progress", "Done"], min_length=2)
 
 def save_project(sql: str, params: tuple):
     try:
@@ -93,18 +94,22 @@ def list_projects():
 @app.post("/projects", status_code=201)
 def add_project(body: ProjectData):
     return save_project(
-        f"INSERT INTO projects (id, name, description, due_date) "
-        f"VALUES (%s, %s, %s, %s) RETURNING {PCOLS}",
-        (str(uuid4()), body.name, body.description, body.dueDate),
+        "INSERT INTO projects (id, name, description, due_date, task_status) "
+        f"VALUES (%s, %s, %s, %s, %s) RETURNING {PCOLS}",
+        (str(uuid4()), body.name, body.description, body.dueDate, body.statuses),
     )
 
 @app.put("/projects/{project_id}")
 def update_project(project_id: str, body: ProjectData):
-    return save_project(
-        f"UPDATE projects SET name = %s, description = %s, due_date = %s "
-        f"WHERE id = %s RETURNING {PCOLS}",
-        (body.name, body.description, body.dueDate, project_id),
+    project = save_project(
+        "UPDATE projects SET name = %s, description = %s, due_date = %s, "
+        f"task_status = %s WHERE id = %s RETURNING {PCOLS}",
+        (body.name, body.description, body.dueDate, body.statuses, project_id),
     )
+    # keep tasks in range if the list got shorter
+    query("UPDATE tasks SET status = LEAST(status, %s) WHERE project_id = %s",
+          (len(body.statuses) - 1, project_id))
+    return project
 
 @app.delete("/projects/{project_id}", status_code=204)
 def delete_project(project_id: str):
